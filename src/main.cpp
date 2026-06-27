@@ -35,8 +35,8 @@ APP_DESCRIPTION("A Gameboy (DMG) emulator. Forked from PeanutGB by deltabeard.")
 APP_AUTHOR("diddyholz")
 APP_VERSION(CPBOY_VERSION)
 
-gb_s main_gb __attribute__((section(".oc_mem.y.data")));
-emu_preferences main_preferences __attribute__((section(".oc_mem.y.data")));
+gb_s main_gb /*__attribute__((section(".oc_mem.y.data")))*/;
+emu_preferences main_preferences /*__attribute__((section(".oc_mem.y.data")))*/;
 std::remove_pointer_t<decltype(vram)> (*vram_backup)[width * height];
 
 int main() 

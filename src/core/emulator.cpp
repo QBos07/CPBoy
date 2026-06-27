@@ -31,9 +31,9 @@
 
 /* Global arrays in OC-Memory */
 uint8_t gb_wram[WRAM_SIZE];
-uint8_t gb_vram[VRAM_SIZE] __attribute__((section(".oc_mem.x")));
-uint8_t gb_oam[OAM_SIZE] __attribute__((section(".oc_mem.y.dma"), aligned(alignof(long))));
-uint8_t gb_hram_io[HRAM_IO_SIZE] __attribute__((section(".oc_mem.y.data")));
+uint8_t gb_vram[VRAM_SIZE] /*__attribute__((section(".oc_mem.x")))*/;
+uint8_t gb_oam[OAM_SIZE] __attribute__((/*section(".oc_mem.y.dma"), */aligned(alignof(long))));
+uint8_t gb_hram_io[HRAM_IO_SIZE] /*__attribute__((section(".oc_mem.y.data")))*/;
 
 uint8_t execution_handle_input(struct gb_s *gb)
 {
@@ -143,87 +143,109 @@ void set_overclock(struct gb_s *gb, bool enabled)
   frametime_counter_set(gb);
 }
 
+void dblcpy(std::uint16_t *dst, const std::uint16_t *src, const size_t num) {
+  for (size_t i = 0; i < num; i++) {
+    *dst++ = *src;
+    *dst++ = *src++;
+  }
+}
+
 // Draws scanline into framebuffer.
-void __attribute__((section(".oc_mem.il.text"), noinline)) lcd_draw_line(struct gb_s *gb, const uint32_t pixels[160],
-  const uint_fast8_t line)
+void lcd_draw_line(struct gb_s *gb, const uint16_t pixels[160], const uint_fast8_t line)
 {
   emu_preferences *preferences = (emu_preferences *)gb->direct.priv;
 
   // Wait for previous DMA to complete
-  dma_wait(DMAC_CHCR_0);
+  //dma_wait(DMAC_CHCR_0);
 
   // When emulator will be paused, render a full frame in vram
   if (unlikely(preferences->emulator_paused))
   {
     if (!gb->direct.interlace)
     {
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 1)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2)), pixels, CAS_LCD_WIDTH);
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 1)), pixels, CAS_LCD_WIDTH);
       return;
     }
 
     if (line == 1)
     {
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2 - 2)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 - 2)), pixels, CAS_LCD_WIDTH);
     }
     if (line != 0)
     {
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2 - 1)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 - 1)), pixels, CAS_LCD_WIDTH);
     }
-    memcpy(vram + (CAS_LCD_WIDTH * (line * 2)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
-    memcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 1)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
-    if (line != LCD_WIDTH - 1)
+    dblcpy(vram + (CAS_LCD_WIDTH * (line * 2)), pixels, CAS_LCD_WIDTH);
+    dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 1)), pixels, CAS_LCD_WIDTH);
+    if (line != LCD_HEIGHT - 1)
     {
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 2)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 2)), pixels, CAS_LCD_WIDTH);
     }
-    if (line == LCD_WIDTH - 2)
+    if (line == LCD_HEIGHT - 2)
     {
-      memcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 3)), pixels, CAS_LCD_WIDTH * sizeof(*vram));
+      dblcpy(vram + (CAS_LCD_WIDTH * (line * 2 + 3)), pixels, CAS_LCD_WIDTH);
     }
 
     return;
   }
 
-  LCD_SetDrawingBounds(0, CAS_LCD_WIDTH - 1, line * 2, line * 2 + 1);
-  LCD_SendCommand(COMMAND_PREPARE_FOR_DRAW_DATA);
+  if (gb->direct.interlace) {
+    LCD_SetDrawingBounds(0, CAS_LCD_WIDTH - 1, line * 2, line * 2 + 1);
+    LCD_SendCommand(COMMAND_PREPARE_FOR_DRAW_DATA);
 
-  // Initialize DMA settings
-  dmac_chcr tmp_chcr = { .raw = 0 };
-  tmp_chcr.TS_0 = SIZE_2_0;
-  tmp_chcr.TS_1 = SIZE_2_1;
-  tmp_chcr.DM   = DAR_FIXED_HARD;
-  tmp_chcr.SM   = SAR_INCREMENT;
-  tmp_chcr.RS   = AUTO;
-  tmp_chcr.TB   = CYCLE_STEAL;
-  tmp_chcr.RPT  = RELOAD_SAR_TCR;
-  tmp_chcr.DE   = 1;
+    // Initialize DMA settings
+    /*dmac_chcr tmp_chcr = { .raw = 0 };
+    tmp_chcr.TS_0 = SIZE_2_0;
+    tmp_chcr.TS_1 = SIZE_2_1;
+    tmp_chcr.DM   = DAR_FIXED_HARD;
+    tmp_chcr.SM   = SAR_INCREMENT;
+    tmp_chcr.RS   = AUTO;
+    tmp_chcr.TB   = CYCLE_STEAL;
+    tmp_chcr.RPT  = RELOAD_SAR_TCR;
+    tmp_chcr.DE   = 1;
 
-  DMAC_CHCR_0->raw = 0;
-  
-  *DMAC_SAR_0   = (uint32_t)pixels;                            // P4 Area (OC-Memory) => Physical address is same as virtual
-  *DMAC_DAR_0   = (uint32_t)lcd_data_port & 0x1FFFFFFF; // P2 Area => Physical address is virtual with 3 ms bits cleared
-  *DMAC_TCR_0   = CAS_LCD_WIDTH * 2;                // (Pixels per line * bytes per pixel) / dmac operation bytes * 2 lines      
-  *DMAC_TCRB_0  = (CAS_LCD_WIDTH << 16) 
-    | CAS_LCD_WIDTH;
+    DMAC_CHCR_0->raw = 0;
+    
+    *DMAC_SAR_0   = (uint32_t)pixels;                            // P4 Area (OC-Memory) => Physical address is same as virtual
+    *DMAC_DAR_0   = (uint32_t)lcd_data_port & 0x1FFFFFFF; // P2 Area => Physical address is virtual with 3 ms bits cleared
+    *DMAC_TCR_0   = CAS_LCD_WIDTH * 2;                // (Pixels per line * bytes per pixel) / dmac operation bytes * 2 lines      
+    *DMAC_TCRB_0  = (CAS_LCD_WIDTH << 16) 
+      | CAS_LCD_WIDTH;
 
-  // make sure we can acces it from ram
-  for (size_t i = 0; i < (CAS_LCD_WIDTH * 2); i += 32)
-  {
-    __asm__ volatile ("ocbwb @%0" : : "r"((uintptr_t)pixels + i));
+    // make sure we can acces it from ram
+    for (size_t i = 0; i < (CAS_LCD_WIDTH * 2); i += 32)
+    {
+      __asm__ volatile ("ocbwb @%0" : : "r"((uintptr_t)pixels + i));
+    }
+    __asm__ volatile ("ocbwb @%0" : : "r"((uintptr_t)pixels + (CAS_LCD_WIDTH * 2) - 1));
+    
+    
+    // Start Channel 0
+    DMAC_CHCR_0->raw = tmp_chcr.raw;*/
+    for (size_t i = 0; i < LCD_WIDTH; i++) {
+      *lcd_data_port = pixels[i];
+      *lcd_data_port = pixels[i];
+    }
+    for (size_t i = 0; i < LCD_WIDTH; i++) {
+      *lcd_data_port = pixels[i];
+      *lcd_data_port = pixels[i];
+    }
+  } else if (line == LCD_HEIGHT - 1) {
+    LCD_SetDrawingBounds(0, CAS_LCD_WIDTH - 1, 0, LCD_HEIGHT * 2 - 1);
+    LCD_SendCommand(COMMAND_PREPARE_FOR_DRAW_DATA);
+    for (size_t j = 0; j < LCD_HEIGHT; j++) {
+      const uint16_t *row = full_buffer[j];
+      for (size_t i = 0; i < LCD_WIDTH; i++) {
+        *lcd_data_port = row[i];
+        *lcd_data_port = row[i];
+      }
+      for (size_t i = 0; i < LCD_WIDTH; i++) {
+        *lcd_data_port = row[i];
+        *lcd_data_port = row[i];
+      }
+    }
   }
-  __asm__ volatile ("ocbwb @%0" : : "r"((uintptr_t)pixels + (CAS_LCD_WIDTH * 2) - 1));
-  
-  
-  // Start Channel 0
-  DMAC_CHCR_0->raw = tmp_chcr.raw;
-  /*for (uint16_t i = 0; i < LCD_WIDTH; i++) {
-    *lcd_data_port = (uint16_t)pixels[i];
-    *lcd_data_port = (uint16_t)(pixels[i] >> 16);
-  }
-  for (uint16_t i = 0; i < LCD_WIDTH; i++) {
-    *lcd_data_port = (uint16_t)pixels[i];
-    *lcd_data_port = (uint16_t)(pixels[i] >> 16);
-  }*/
 }
 
 // Handles an error reported by the emulator. The emulator context may be used
@@ -354,7 +376,7 @@ uint8_t close_rom(struct gb_s *gb)
   return return_code;
 }
 
-uint8_t __attribute__((section(".oc_mem.il.text"), noinline, optimize("Os"))) execute_rom(struct gb_s *gb) 
+uint8_t /*__attribute__((section(".oc_mem.il.text"), noinline, optimize("Os")))*/ execute_rom(struct gb_s *gb) 
 {
   emu_preferences *preferences = (emu_preferences *)gb->direct.priv;
   frametime_counter_set(gb);

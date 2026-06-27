@@ -399,9 +399,10 @@
 #define IO_STAT_MODE_VBLANK_OR_TRANSFER_MASK 0x1
 
 /* four pixel arrays for double buffering and interlacing */
-uint32_t lcd_pixels[4][LCD_WIDTH] __attribute__((section(".oc_mem.y.dma"), aligned(32)));
+uint16_t interlaced_buffer[LCD_WIDTH] __attribute__((section(".oc_mem.y"), aligned(32)));
+uint16_t full_buffer[LCD_HEIGHT][LCD_WIDTH] __attribute__((aligned(32)));
 
-void __attribute__((section(".oc_mem.il.text"))) __set_rom_bank(struct gb_s *gb)
+void /*__attribute__((section(".oc_mem.il.text")))*/ __set_rom_bank(struct gb_s *gb)
 {
 	uint8_t mask = 0xFF;
 
@@ -416,7 +417,7 @@ void __attribute__((section(".oc_mem.il.text"))) __set_rom_bank(struct gb_s *gb)
 	gb->memory_map[0x7] = gb->memory_map[0x4] + 0x3000;
 }
 
-void __attribute__((section(".oc_mem.il.text"))) __set_cram_bank(struct gb_s *gb)
+void /*__attribute__((section(".oc_mem.il.text")))*/ __set_cram_bank(struct gb_s *gb)
 {
 	uint8_t *cram = gb->wram;
 
@@ -480,7 +481,7 @@ void /*__attribute__((section(".oc_mem.il.text")))*/ __gb_dma(struct gb_s *gb, u
  * Internal function used to read bytes.
  * addr is host platform endian.
  */
-uint8_t __attribute__((section(".oc_mem.il.text"), noinline)) __gb_read(struct gb_s *gb, uint16_t addr)
+uint8_t /*__attribute__((section(".oc_mem.il.text"), noinline))*/ __gb_read(struct gb_s *gb, uint16_t addr)
 {
 	if (PEANUT_GB_GET_MSN16(addr) == 0xF)
 	{
@@ -526,7 +527,7 @@ normal_read:
 /**
  * Internal function used to write bytes.
  */
-void __attribute__((section(".oc_mem.il.text"), noinline)) __gb_write(struct gb_s *gb, uint_fast16_t addr, uint8_t val)
+void /*__attribute__((section(".oc_mem.il.text"), noinline))*/ __gb_write(struct gb_s *gb, uint_fast16_t addr, uint8_t val)
 {
 	switch(PEANUT_GB_GET_MSN16(addr))
 	{
@@ -1029,13 +1030,13 @@ static int compare_sprites(const struct sprite_data *sd1, const struct sprite_da
 }
 #endif
 
-void __attribute__((section(".oc_mem.il.text"), noinline, optimize("Os"))) __gb_draw_line(struct gb_s *gb)
+void __gb_draw_line(struct gb_s *gb)
 {
 	emu_preferences *preferences = (emu_preferences *)gb->direct.priv;
 	palette selected_palette = preferences->palettes[preferences->config.selected_palette];
 
 	/* Select which buffer to use for the current line */
-	uint32_t *pixels = lcd_pixels[gb->hram_io[IO_LY] % 4];
+	uint16_t *pixels = gb->direct.interlace ? interlaced_buffer : full_buffer[IO_LY];
 
 	/* If LCD not initialised by front-end, don't render anything. */
 	if(gb->display.lcd_draw_line == NULL)
@@ -1136,7 +1137,6 @@ void __attribute__((section(".oc_mem.il.text"), noinline, optimize("Os"))) __gb_
 			c = (t1 & 0x1) | ((t2 & 0x1) << 1);
 
 			pixels[disp_x] = selected_palette.data[LCD_PALETTE_BG >> 2][gb->display.bg_palette[c]];
-			pixels[disp_x] += (pixels[disp_x] << 16);
 
 			t1 = t1 >> 1;
 			t2 = t2 >> 1;
@@ -1204,7 +1204,6 @@ void __attribute__((section(".oc_mem.il.text"), noinline, optimize("Os"))) __gb_
 			c = (t1 & 0x1) | ((t2 & 0x1) << 1);
 
 			pixels[disp_x] = selected_palette.data[LCD_PALETTE_BG >> 2][gb->display.bg_palette[c]];
-			pixels[disp_x] += (pixels[disp_x] << 16);
 
 			t1 = t1 >> 1;
 			t2 = t2 >> 1;
@@ -1346,7 +1345,6 @@ void __attribute__((section(".oc_mem.il.text"), noinline, optimize("Os"))) __gb_
 					pixels[disp_x] = (OF & OBJ_PALETTE)
 						? selected_palette.data[(LCD_PALETTE_OBJ >> 2)][gb->display.sp_palette[c + 4]]
 						: selected_palette.data[(LCD_PALETTE_OBJ >> 2) - 1][gb->display.sp_palette[c]];
-					pixels[disp_x] += (pixels[disp_x] << 16);
 				}
 
 				t1 = t1 >> 1;
@@ -1366,7 +1364,7 @@ void __gb_step_cpu(struct gb_s *gb)
 {
 	uint8_t opcode;
 	uint_fast16_t inst_cycles;
-	static const uint8_t __attribute__((section(".oc_mem.y.text"))) op_cycles[0x100] =
+	static const uint8_t /*__attribute__((section(".oc_mem.y.text")))*/ op_cycles[0x100] =
 	{
 		/* *INDENT-OFF* */
 		/*0 1 2  3  4  5  6  7  8  9  A  B  C  D  E  F	*/
@@ -1388,7 +1386,7 @@ void __gb_step_cpu(struct gb_s *gb)
 		12,12,8, 4, 0,16, 8,16,12, 8,16, 4, 0, 0, 8,16	/* 0xF0 */
 		/* *INDENT-ON* */
 	};
-	static const uint_fast16_t __attribute__((section(".oc_mem.y.text"))) TAC_CYCLES[4] = {1024, 16, 64, 256};
+	static const uint_fast16_t /*__attribute__((section(".oc_mem.y.text")))*/ TAC_CYCLES[4] = {1024, 16, 64, 256};
 
 	/* Handle interrupts */
 	/* If gb_halt is positive, then an interrupt must have occurred by the
@@ -3359,7 +3357,7 @@ const char* gb_get_rom_name(struct gb_s* gb, char *title_str)
 #if ENABLE_LCD
 void gb_init_lcd(struct gb_s *gb,
 		void (*lcd_draw_line)(struct gb_s *gb,
-			const uint32_t *pixels,
+			const uint16_t *pixels,
 			const uint_fast8_t line))
 {
 	gb->display.lcd_draw_line = lcd_draw_line;

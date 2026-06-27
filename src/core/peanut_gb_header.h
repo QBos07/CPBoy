@@ -587,7 +587,7 @@ struct gb_s
      * guaranteed to be between 0-144 inclusive.
      */
     void (*lcd_draw_line)(struct gb_s *gb,
-        const uint32_t *pixels,
+        const uint16_t *pixels,
         const uint_fast8_t line);
 
     /* Palettes */
